@@ -55,7 +55,9 @@ export class GroupedListRenderer extends ListRenderer {
 
     setup() {
         super.setup();
-        // Client-side fold state, keyed by the group value. Folded by default = false.
+        // Client-side fold state, keyed by the group value. A key absent from
+        // this object means its group is folded (see isFolded): groups start
+        // collapsed, same as a classic server-grouped list view.
         // Stored in the form controller's local state when there is one.
         const store = this.env.groupedX2ManyFolded;
         if (store && this.props.foldKey) {
@@ -88,7 +90,7 @@ export class GroupedListRenderer extends ListRenderer {
      */
     get displayedResIds() {
         return this.groupedList
-            .filter((group) => !this.folded[group.key])
+            .filter((group) => !this.isFolded(group.key))
             .flatMap((group) => group.records.map((record) => record.resId))
             .filter(Boolean);
     }
@@ -209,12 +211,25 @@ export class GroupedListRenderer extends ListRenderer {
     }
 
     /**
+     * Whether a group is currently folded. Groups start folded (collapsed),
+     * same as a classic server-grouped list view (e.g. Contacts): only their
+     * header and record count are shown until the user expands them.
+     *
+     * :param key: the group key as exposed by :meth:`groupedList`.
+     * :return: whether the group is folded.
+     * :rtype: Boolean
+     */
+    isFolded(key) {
+        return this.folded[key] ?? true;
+    }
+
+    /**
      * Toggle the folded state of a group.
      *
      * :param key: the group key as exposed by :meth:`groupedList`.
      */
     toggleGroup(key) {
-        this.folded[key] = !this.folded[key];
+        this.folded[key] = !this.isFolded(key);
     }
 
     /**
@@ -260,7 +275,7 @@ export class GroupedListRenderer extends ListRenderer {
      * :rtype: Boolean
      */
     showGroupPager(group) {
-        return !this.folded[group.key] && group.records.length > this.groupPageSize;
+        return !this.isFolded(group.key) && group.records.length > this.groupPageSize;
     }
 
     /**
