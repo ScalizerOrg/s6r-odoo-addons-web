@@ -6,7 +6,12 @@
 <templates xml:space="preserve">
 
     <t t-name="web_widget_grouped_2many.GroupedRows">
-        <t t-foreach="groupedList" t-as="grp" t-key="grp.key">
+        <tr t-if="showGroupsPager">
+            <td t-att-colspan="nbCols" class="text-end">
+                <Pager t-props="groupsPagerProps"/>
+            </td>
+        </tr>
+        <t t-foreach="displayedGroups" t-as="grp" t-key="grp.key">
             <tr class="o_group_has_content o_group_header o_group_open cursor-pointer"
                 t-on-click="() => this.toggleGroup(grp.key)">
                 <th tabindex="-1" class="o_group_name fs-6 fw-bold" t-att-colspan="nbCols">
