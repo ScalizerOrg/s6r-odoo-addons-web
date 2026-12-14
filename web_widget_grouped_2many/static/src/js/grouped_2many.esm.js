@@ -13,6 +13,11 @@ import { registry } from "@web/core/registry";
 import { useService } from "@web/core/utils/hooks";
 import { useSetupAction } from "@web/search/action_hook";
 
+/** Records shown per group page before its own pager takes over, matching
+ * the field's own page size so a group paginates like the field would if it
+ * were not split into groups. */
+const DEFAULT_GROUP_PAGE_SIZE = 80;
+
 /**
  * Keep the fold state of the grouped x2many lists in the form controller's
  * local state, the same way the active notebook pages are kept, so that it is
@@ -64,6 +69,11 @@ export class GroupedListRenderer extends ListRenderer {
         // signature of the id-set it was built for (refetch guard).
         this.groupOrder = useState({ map: {}, sig: "" });
         this._fetchingSig = null;
+        // Per-group pagination, keyed by group key: {offset}. The records
+        // are already fully loaded client-side, so paging a group is a
+        // plain slice, never a new fetch. Not persisted across navigation:
+        // a group reopens on its first page, same as it reopens unfolded.
+        this.groupPaging = useState({});
         if (this.props.registerDisplayedResIds) {
             this.props.registerDisplayedResIds(() => this.displayedResIds);
         }
@@ -205,6 +215,72 @@ export class GroupedListRenderer extends ListRenderer {
      */
     toggleGroup(key) {
         this.folded[key] = !this.folded[key];
+    }
+
+    /**
+     * Number of records to display per group page, before its own pager
+     * lets the user browse the rest, same as a classic (server-grouped)
+     * list view: each group paginates at the field's own page size.
+     *
+     * :return: the page size.
+     * :rtype: Number
+     */
+    get groupPageSize() {
+        return this.props.list.limit || DEFAULT_GROUP_PAGE_SIZE;
+    }
+
+    /**
+     * Current pager offset of a group.
+     *
+     * :param group: a group built by :meth:`groupedList`.
+     * :return: the offset, 0 for a group not yet paginated.
+     * :rtype: Number
+     */
+    getGroupOffset(group) {
+        return this.groupPaging[group.key]?.offset || 0;
+    }
+
+    /**
+     * Records of a group restricted to its current page.
+     *
+     * :param group: a group built by :meth:`groupedList`.
+     * :return: the records to display for that page.
+     * :rtype: Array
+     */
+    getGroupRecords(group) {
+        const offset = this.getGroupOffset(group);
+        return group.records.slice(offset, offset + this.groupPageSize);
+    }
+
+    /**
+     * Whether a group needs its own pager: unfolded, and holding more
+     * records than fit on a single page.
+     *
+     * :param group: a group built by :meth:`groupedList`.
+     * :rtype: Boolean
+     */
+    showGroupPager(group) {
+        return !this.folded[group.key] && group.records.length > this.groupPageSize;
+    }
+
+    /**
+     * Props for the standard :class:`Pager` shown under a group's header,
+     * the same component (and look) a classic grouped list view uses.
+     *
+     * :param group: a group built by :meth:`groupedList`.
+     * :return: the pager props.
+     * :rtype: Object
+     */
+    getGroupPagerProps(group) {
+        return {
+            offset: this.getGroupOffset(group),
+            limit: this.groupPageSize,
+            total: group.records.length,
+            onUpdate: ({ offset }) => {
+                this.groupPaging[group.key] = { offset };
+            },
+            withAccessKey: false,
+        };
     }
 }
 
