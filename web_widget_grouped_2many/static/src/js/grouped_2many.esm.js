@@ -14,9 +14,17 @@ import { useService } from "@web/core/utils/hooks";
 import { useSetupAction } from "@web/search/action_hook";
 
 /** Records shown per group page before its own pager takes over, matching
- * the field's own page size so a group paginates like the field would if it
- * were not split into groups. */
+ * a classic list view's own default page size. Not read from the field's
+ * `limit` config: that value gets mutated by the forced full load below
+ * (see `setup`) and by every pager click after it, so it cannot be trusted
+ * to still mean "page size" once the widget is in use. */
 const DEFAULT_GROUP_PAGE_SIZE = 80;
+
+/** Groups shown at once before their own pager takes over, same idea as a
+ * classic list view's ``groups_limit``: there is no server-side count to
+ * cap this at a fetch level, so it is enforced by slicing the client-built
+ * group list instead. */
+const DEFAULT_GROUPS_PAGE_SIZE = 80;
 
 /**
  * Keep the fold state of the grouped x2many lists in the form controller's
@@ -55,7 +63,9 @@ export class GroupedListRenderer extends ListRenderer {
 
     setup() {
         super.setup();
-        // Client-side fold state, keyed by the group value. Folded by default = false.
+        // Client-side fold state, keyed by the group value. A key absent from
+        // this object means its group is folded (see isFolded): groups start
+        // collapsed, same as a classic server-grouped list view.
         // Stored in the form controller's local state when there is one.
         const store = this.env.groupedX2ManyFolded;
         if (store && this.props.foldKey) {
@@ -69,11 +79,24 @@ export class GroupedListRenderer extends ListRenderer {
         // signature of the id-set it was built for (refetch guard).
         this.groupOrder = useState({ map: {}, sig: "" });
         this._fetchingSig = null;
-        // Per-group pagination, keyed by group key: {offset}. The records
-        // are already fully loaded client-side, so paging a group is a
-        // plain slice, never a new fetch. Not persisted across navigation:
-        // a group reopens on its first page, same as it reopens unfolded.
+        // Per-group pagination, keyed by group key: {offset}. Paging a group
+        // is a plain slice once every record is loaded (see below), never a
+        // new fetch. Not persisted across navigation: a group reopens on its
+        // first page, same as it reopens folded.
         this.groupPaging = useState({});
+        // Pagination of the groups themselves (how many category headers are
+        // shown at once), independent of the pagination within each group.
+        this.groupsPaging = useState({ offset: 0 });
+        // Grouping only ever sees the records already loaded into
+        // `list.records`, which by default is just the field's own first
+        // page. Force the rest to load once so every group gets its real
+        // record count and content, not just whatever fit on that page.
+        // `list.limit` is not a safe read afterward (loading mutates it to
+        // match whatever was just fetched), which is why the group page
+        // size below is a plain constant, not derived from it.
+        if (this.props.list.records.length < this.props.list.count) {
+            this.props.list.load({ limit: this.props.list.count, offset: 0 });
+        }
         if (this.props.registerDisplayedResIds) {
             this.props.registerDisplayedResIds(() => this.displayedResIds);
         }
@@ -81,14 +104,14 @@ export class GroupedListRenderer extends ListRenderer {
 
     /**
      * Ids of the saved records, in the order they are displayed, skipping the
-     * records of folded groups.
+     * records of folded groups and of groups not on the current groups page.
      *
      * :return: the displayed record ids.
      * :rtype: Array
      */
     get displayedResIds() {
-        return this.groupedList
-            .filter((group) => !this.folded[group.key])
+        return this.displayedGroups
+            .filter((group) => !this.isFolded(group.key))
             .flatMap((group) => group.records.map((record) => record.resId))
             .filter(Boolean);
     }
@@ -180,6 +203,49 @@ export class GroupedListRenderer extends ListRenderer {
     }
 
     /**
+     * Groups restricted to the current groups page: the ones actually
+     * rendered. A group beyond this page is not in the DOM at all, same as
+     * a folded group has no record rows.
+     *
+     * :return: the groups to display.
+     * :rtype: Array
+     */
+    get displayedGroups() {
+        const offset = this.groupsPaging.offset;
+        return this.groupedList.slice(offset, offset + DEFAULT_GROUPS_PAGE_SIZE);
+    }
+
+    /**
+     * Whether the groups themselves need a pager: there are more distinct
+     * groups than fit on a single groups page.
+     *
+     * :rtype: Boolean
+     */
+    get showGroupsPager() {
+        return this.groupedList.length > DEFAULT_GROUPS_PAGE_SIZE;
+    }
+
+    /**
+     * Props for the standard :class:`Pager` paginating the groups
+     * themselves, shown above them when there are more groups than fit on
+     * one page.
+     *
+     * :return: the pager props.
+     * :rtype: Object
+     */
+    get groupsPagerProps() {
+        return {
+            offset: this.groupsPaging.offset,
+            limit: DEFAULT_GROUPS_PAGE_SIZE,
+            total: this.groupedList.length,
+            onUpdate: ({ offset }) => {
+                this.groupsPaging.offset = offset;
+            },
+            withAccessKey: false,
+        };
+    }
+
+    /**
      * Fetch (once per id-set) the ``group_order`` field on the comodel for the
      * given groups and store it in :attr:`groupOrder`. Guarded so it triggers a
      * single re-render and never loops.
@@ -209,24 +275,37 @@ export class GroupedListRenderer extends ListRenderer {
     }
 
     /**
+     * Whether a group is currently folded. Groups start folded (collapsed),
+     * same as a classic server-grouped list view (e.g. Contacts): only their
+     * header and record count are shown until the user expands them.
+     *
+     * :param key: the group key as exposed by :meth:`groupedList`.
+     * :return: whether the group is folded.
+     * :rtype: Boolean
+     */
+    isFolded(key) {
+        return this.folded[key] ?? true;
+    }
+
+    /**
      * Toggle the folded state of a group.
      *
      * :param key: the group key as exposed by :meth:`groupedList`.
      */
     toggleGroup(key) {
-        this.folded[key] = !this.folded[key];
+        this.folded[key] = !this.isFolded(key);
     }
 
     /**
      * Number of records to display per group page, before its own pager
      * lets the user browse the rest, same as a classic (server-grouped)
-     * list view: each group paginates at the field's own page size.
+     * list view.
      *
      * :return: the page size.
      * :rtype: Number
      */
     get groupPageSize() {
-        return this.props.list.limit || DEFAULT_GROUP_PAGE_SIZE;
+        return DEFAULT_GROUP_PAGE_SIZE;
     }
 
     /**
@@ -260,7 +339,7 @@ export class GroupedListRenderer extends ListRenderer {
      * :rtype: Boolean
      */
     showGroupPager(group) {
-        return !this.folded[group.key] && group.records.length > this.groupPageSize;
+        return !this.isFolded(group.key) && group.records.length > this.groupPageSize;
     }
 
     /**

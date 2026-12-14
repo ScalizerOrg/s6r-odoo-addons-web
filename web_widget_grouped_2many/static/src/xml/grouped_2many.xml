@@ -6,13 +6,18 @@
 <templates xml:space="preserve">
 
     <t t-name="web_widget_grouped_2many.GroupedRows">
-        <t t-foreach="groupedList" t-as="grp" t-key="grp.key">
+        <tr t-if="showGroupsPager">
+            <td t-att-colspan="nbCols" class="text-end">
+                <Pager t-props="groupsPagerProps"/>
+            </td>
+        </tr>
+        <t t-foreach="displayedGroups" t-as="grp" t-key="grp.key">
             <tr class="o_group_has_content o_group_header o_group_open cursor-pointer"
                 t-on-click="() => this.toggleGroup(grp.key)">
                 <th tabindex="-1" class="o_group_name fs-6 fw-bold" t-att-colspan="nbCols">
                     <div class="d-flex align-items-center">
                         <span class="o_group_caret fa fa-fw me-1"
-                            t-att-class="folded[grp.key] ? 'fa-caret-right' : 'fa-caret-down'"/>
+                            t-att-class="isFolded(grp.key) ? 'fa-caret-right' : 'fa-caret-down'"/>
                         <t t-esc="grp.name"/> (<t t-esc="grp.records.length"/>)
                         <div t-if="showGroupPager(grp)" t-on-click.stop="" class="ms-auto">
                             <Pager t-props="getGroupPagerProps(grp)"/>
@@ -20,7 +25,7 @@
                     </div>
                 </th>
             </tr>
-            <t t-if="!folded[grp.key]">
+            <t t-if="!isFolded(grp.key)">
                 <t t-foreach="getGroupRecords(grp)" t-as="record" t-key="record.id">
                     <t t-set="groupId" t-value="grp.key"/>
                     <t t-call="{{ constructor.recordRowTemplate }}"/>
