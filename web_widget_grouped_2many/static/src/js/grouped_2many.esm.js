@@ -4,7 +4,7 @@
  */
 
 import { X2ManyField, x2ManyField } from "@web/views/fields/x2many/x2many_field";
-import { useChildSubEnv, useState } from "@odoo/owl";
+import { onWillRender, useChildSubEnv, useState } from "@odoo/owl";
 import { FormController } from "@web/views/form/form_controller";
 import { ListRenderer } from "@web/views/list/list_renderer";
 import { _t } from "@web/core/l10n/translation";
@@ -12,13 +12,6 @@ import { patch } from "@web/core/utils/patch";
 import { registry } from "@web/core/registry";
 import { useService } from "@web/core/utils/hooks";
 import { useSetupAction } from "@web/search/action_hook";
-
-/** Records shown per group page before its own pager takes over, matching
- * a classic list view's own default page size. Not read from the field's
- * `limit` config: that value gets mutated by the forced full load below
- * (see `setup`) and by every pager click after it, so it cannot be trusted
- * to still mean "page size" once the widget is in use. */
-const DEFAULT_GROUP_PAGE_SIZE = 80;
 
 /** Groups shown at once before their own pager takes over, same idea as a
  * classic list view's ``groups_limit``: there is no server-side count to
@@ -79,26 +72,39 @@ export class GroupedListRenderer extends ListRenderer {
         // signature of the id-set it was built for (refetch guard).
         this.groupOrder = useState({ map: {}, sig: "" });
         this._fetchingSig = null;
-        // Per-group pagination, keyed by group key: {offset}. Paging a group
-        // is a plain slice once every record is loaded (see below), never a
-        // new fetch. Not persisted across navigation: a group reopens on its
-        // first page, same as it reopens folded.
-        this.groupPaging = useState({});
         // Pagination of the groups themselves (how many category headers are
-        // shown at once), independent of the pagination within each group.
+        // shown at once). Every record within a shown group is displayed.
         this.groupsPaging = useState({ offset: 0 });
         // Grouping only ever sees the records already loaded into
         // `list.records`, which by default is just the field's own first
-        // page. Force the rest to load once so every group gets its real
-        // record count and content, not just whatever fit on that page.
-        // `list.limit` is not a safe read afterward (loading mutates it to
-        // match whatever was just fetched), which is why the group page
-        // size below is a plain constant, not derived from it.
-        if (this.props.list.records.length < this.props.list.count) {
-            this.props.list.load({ limit: this.props.list.count, offset: 0 });
-        }
+        // page: force the rest to load so every group gets its real record
+        // count and content, not just whatever fit on that page. Re-checked
+        // on every render (not just once here in setup) because the form
+        // can reload this field's list from the view's own `limit` at any
+        // later point (e.g. after a save), undoing a one-time load.
+        this._loadingFullList = false;
+        onWillRender(() => this._ensureFullyLoaded());
         if (this.props.registerDisplayedResIds) {
             this.props.registerDisplayedResIds(() => this.displayedResIds);
+        }
+    }
+
+    /**
+     * Trigger a full load of the field's list when it only holds a partial
+     * page, so grouping always sees every record. Re-checked on every render
+     * rather than once, so a later reload of the list back down to its
+     * view's configured page size (e.g. after the form saves) is caught and
+     * corrected again instead of leaving the native field pager in charge of
+     * the rest. The in-flight flag only prevents piling up duplicate loads
+     * while one is already running; once it resolves the check runs again.
+     */
+    _ensureFullyLoaded() {
+        const list = this.props.list;
+        if (!this._loadingFullList && list.records.length < list.count) {
+            this._loadingFullList = true;
+            list.load({ limit: list.count, offset: 0 }).finally(() => {
+                this._loadingFullList = false;
+            });
         }
     }
 
@@ -294,72 +300,6 @@ export class GroupedListRenderer extends ListRenderer {
      */
     toggleGroup(key) {
         this.folded[key] = !this.isFolded(key);
-    }
-
-    /**
-     * Number of records to display per group page, before its own pager
-     * lets the user browse the rest, same as a classic (server-grouped)
-     * list view.
-     *
-     * :return: the page size.
-     * :rtype: Number
-     */
-    get groupPageSize() {
-        return DEFAULT_GROUP_PAGE_SIZE;
-    }
-
-    /**
-     * Current pager offset of a group.
-     *
-     * :param group: a group built by :meth:`groupedList`.
-     * :return: the offset, 0 for a group not yet paginated.
-     * :rtype: Number
-     */
-    getGroupOffset(group) {
-        return this.groupPaging[group.key]?.offset || 0;
-    }
-
-    /**
-     * Records of a group restricted to its current page.
-     *
-     * :param group: a group built by :meth:`groupedList`.
-     * :return: the records to display for that page.
-     * :rtype: Array
-     */
-    getGroupRecords(group) {
-        const offset = this.getGroupOffset(group);
-        return group.records.slice(offset, offset + this.groupPageSize);
-    }
-
-    /**
-     * Whether a group needs its own pager: unfolded, and holding more
-     * records than fit on a single page.
-     *
-     * :param group: a group built by :meth:`groupedList`.
-     * :rtype: Boolean
-     */
-    showGroupPager(group) {
-        return !this.isFolded(group.key) && group.records.length > this.groupPageSize;
-    }
-
-    /**
-     * Props for the standard :class:`Pager` shown under a group's header,
-     * the same component (and look) a classic grouped list view uses.
-     *
-     * :param group: a group built by :meth:`groupedList`.
-     * :return: the pager props.
-     * :rtype: Object
-     */
-    getGroupPagerProps(group) {
-        return {
-            offset: this.getGroupOffset(group),
-            limit: this.groupPageSize,
-            total: group.records.length,
-            onUpdate: ({ offset }) => {
-                this.groupPaging[group.key] = { offset };
-            },
-            withAccessKey: false,
-        };
     }
 }
 
