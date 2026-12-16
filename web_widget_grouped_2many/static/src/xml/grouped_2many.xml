@@ -19,14 +19,11 @@
                         <span class="o_group_caret fa fa-fw me-1"
                             t-att-class="isFolded(grp.key) ? 'fa-caret-right' : 'fa-caret-down'"/>
                         <t t-esc="grp.name"/> (<t t-esc="grp.records.length"/>)
-                        <div t-if="showGroupPager(grp)" t-on-click.stop="" class="ms-auto">
-                            <Pager t-props="getGroupPagerProps(grp)"/>
-                        </div>
                     </div>
                 </th>
             </tr>
             <t t-if="!isFolded(grp.key)">
-                <t t-foreach="getGroupRecords(grp)" t-as="record" t-key="record.id">
+                <t t-foreach="grp.records" t-as="record" t-key="record.id">
                     <t t-set="groupId" t-value="grp.key"/>
                     <t t-call="{{ constructor.recordRowTemplate }}"/>
                 </t>
